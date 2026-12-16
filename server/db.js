@@ -95,13 +95,34 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 `;
 
-const hashKey = (key) => createHash('sha256').update(key).digest('hex');
+export const hashKey = (key) => createHash('sha256').update(key).digest('hex');
 export const newKey = () => randomBytes(18).toString('base64url');
 
-const fail = (status, message) => Object.assign(new Error(message), { status });
+export const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** Staff screens accept the staff key or the admin key; settings need the admin key. */
+export function checkVenueKey(venue, key, role = 'staff') {
+  if (!venue || typeof key !== 'string' || !key) return false;
+  const given = Buffer.from(hashKey(key), 'hex');
+  const match = (hash) => {
+    const h = Buffer.from(hash, 'hex');
+    return h.length === given.length && timingSafeEqual(h, given);
+  };
+  return role === 'admin' ? match(venue.admin_key_hash) : match(venue.staff_key_hash) || match(venue.admin_key_hash);
+}
 
 const TICKET_COLUMNS = 't.*, s.prefix AS prefix, s.name AS service_name';
 
+/** Columns of a seeded past visit, shared by both storage engines. */
+export const HISTORY_COLUMNS = [
+  'id', 'venue_id', 'service_id', 'day_key', 'number', 'name', 'lang', 'source', 'status', 'priority', 'priority_reason',
+  'counter_id', 'transferred_from', 'transferred_to', 'rating', 'created_at', 'queued_at', 'called_at', 'done_at',
+];
+
+/**
+ * SQLite storage, built into Node 22. Used for local runs, the tests and single-server deploys.
+ * Methods return plain values; callers `await` them so the PostgreSQL store (async, postgres.js) is a drop-in swap.
+ */
 export function openDatabase(file = ':memory:') {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
@@ -222,6 +243,7 @@ export function openDatabase(file = ':memory:') {
   }
 
   return {
+    kind: 'sqlite',
     raw: db,
     close: () => db.close(),
     tx,
@@ -253,16 +275,7 @@ export function openDatabase(file = ':memory:') {
     venueById: (id) => q.venueById.get(id),
     slugTaken: (slug) => Boolean(q.venueBySlug.get(slug)),
 
-    /** Staff screens accept the staff key or the admin key; settings need the admin key. */
-    checkKey(venue, key, role = 'staff') {
-      if (!venue || typeof key !== 'string' || !key) return false;
-      const given = Buffer.from(hashKey(key), 'hex');
-      const match = (hash) => {
-        const h = Buffer.from(hash, 'hex');
-        return h.length === given.length && timingSafeEqual(h, given);
-      };
-      return role === 'admin' ? match(venue.admin_key_hash) : match(venue.staff_key_hash) || match(venue.admin_key_hash);
-    },
+    checkKey: checkVenueKey,
 
     services: servicesOf,
     counters: countersOf,
@@ -457,6 +470,19 @@ export function openDatabase(file = ':memory:') {
       db.prepare(`UPDATE venues SET ${role === 'admin' ? 'admin_key_hash' : 'staff_key_hash'} = ? WHERE id = ?`).run(hashKey(key), venue.id);
       log(venue.id, 'key_rotated', { detail: role });
       return key;
+    },
+
+    // ---------- demo history ----------
+    countTickets: (venueId) => db.prepare('SELECT COUNT(*) AS n FROM tickets WHERE venue_id = ?').get(venueId).n,
+
+    /** Bulk insert of finished past visits, used to seed the demo clinic. */
+    insertHistory(rows) {
+      const cols = HISTORY_COLUMNS;
+      const insert = db.prepare(`INSERT INTO tickets (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+      tx(() => {
+        for (const r of rows) insert.run(...cols.map((c) => r[c] ?? null));
+      });
+      return rows.length;
     },
 
     // ---------- activity and push ----------

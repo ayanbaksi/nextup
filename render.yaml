@@ -14,3 +14,7 @@ services:
         value: "1"
       - key: DATABASE_FILE
         value: data/nextup.db
+      # Optional: a PostgreSQL connection string (Neon, Supabase, Render Postgres...) so data survives
+      # redeploys. Paste it in Render's dashboard; it is never stored in this repo.
+      - key: DATABASE_URL
+        sync: false

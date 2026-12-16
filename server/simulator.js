@@ -13,10 +13,10 @@ const chance = (p) => Math.random() < p;
 
 export const DEMO_SLUG = 'sunrise-clinic';
 
-export function ensureDemo(db) {
-  let venue = db.venue(DEMO_SLUG);
+export async function ensureDemo(db) {
+  let venue = await db.venue(DEMO_SLUG);
   if (!venue) {
-    ({ venue } = db.createVenue({
+    ({ venue } = await db.createVenue({
       name: 'Sunrise Family Clinic',
       slug: DEMO_SLUG,
       staffKey: 'demo',
@@ -34,8 +34,8 @@ export function ensureDemo(db) {
         { name: 'Pharmacy', services: [2] },
       ],
     }));
-    db.updateVenue(venue, { notice: 'Evening OPD runs from 5 to 8:30 PM. Fasting blood tests until 11 AM.' });
-    venue = db.venue(DEMO_SLUG);
+    await db.updateVenue(venue, { notice: 'Evening OPD runs from 5 to 8:30 PM. Fasting blood tests until 11 AM.' });
+    venue = await db.venue(DEMO_SLUG);
   }
   return venue;
 }
@@ -82,80 +82,88 @@ function runLine(arrivals, counterIds, line) {
 }
 
 /** Fills in the last `days` days (and today up to a few minutes ago) for the analytics screens. */
-export function seedHistory(db, venue, { days = 30, now = Date.now() } = {}) {
-  const already = db.raw.prepare('SELECT COUNT(*) AS n FROM tickets WHERE venue_id = ?').get(venue.id).n;
-  if (already > 0) return 0;
+export async function seedHistory(db, venue, { days = 30, now = Date.now() } = {}) {
+  if ((await db.countTickets(venue.id)) > 0) return 0;
   const tz = venue.time_zone;
-  const services = Object.fromEntries(db.services(venue.id).map((s) => [s.prefix, s]));
-  const counters = db.counters(venue.id);
+  const services = Object.fromEntries((await db.services(venue.id)).map((s) => [s.prefix, s]));
+  const counters = await db.counters(venue.id);
   const countersFor = (prefix) => counters.filter((c) => c.serviceIds.includes(services[prefix].id)).map((c) => c.id);
-  const insert = db.raw.prepare(
-    `INSERT INTO tickets (id, venue_id, service_id, day_key, number, name, lang, source, status, priority, priority_reason,
-       counter_id, transferred_from, transferred_to, rating, created_at, queued_at, called_at, done_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
   const cutoff = now - 6 * MIN;
-  let count = 0;
+  const rows = [];
 
-  db.tx(() => {
-    for (let d = days; d >= 0; d--) {
-      // Local midnight for that day.
-      const key = dayKey(new Date(now - d * DAY), tz);
-      const dayStart = Date.parse(`${key}T00:00:00+05:30`);
-      const arrivals = arrivalsFor(dayStart, tz, d === 0 ? cutoff : dayStart + DAY).map((a) => ({
-        ...a,
-        id: randomUUID(),
-        name: pick(NAMES),
-        lang: pick(LANGS),
-        source: chance(0.65) ? 'phone' : chance(0.55) ? 'desk' : 'kiosk',
-        priority: chance(0.05),
-      }));
+  for (let d = days; d >= 0; d--) {
+    // Local midnight for that day.
+    const key = dayKey(new Date(now - d * DAY), tz);
+    const dayStart = Date.parse(`${key}T00:00:00+05:30`);
+    const arrivals = arrivalsFor(dayStart, tz, d === 0 ? cutoff : dayStart + DAY).map((a) => ({
+      ...a,
+      id: randomUUID(),
+      name: pick(NAMES),
+      lang: pick(LANGS),
+      source: chance(0.65) ? 'phone' : chance(0.55) ? 'desk' : 'kiosk',
+      priority: chance(0.05),
+    }));
 
-      const doctor = runLine(arrivals.filter((a) => a.line === 'C'), countersFor('C'), 'C');
-      // After seeing the doctor, many go on to the lab or the pharmacy.
-      const onward = [];
-      for (const v of doctor) {
-        if (v.missed || v.doneAt > cutoff) continue;
-        const r = Math.random();
-        if (r < 0.45 || r < 0.6) {
-          const next = r < 0.45 ? 'P' : 'L';
-          const id = randomUUID();
-          v.transferredTo = id;
-          onward.push({ ...v, id, line: next, at: v.doneAt, from: v.id, missed: false });
-        }
-      }
-      const lab = runLine([...arrivals.filter((a) => a.line === 'L'), ...onward.filter((a) => a.line === 'L')], countersFor('L'), 'L');
-      const pharmacy = runLine([...arrivals.filter((a) => a.line === 'P'), ...onward.filter((a) => a.line === 'P')], countersFor('P'), 'P');
-
-      for (const visits of [doctor, lab, pharmacy]) {
-        let number = 0;
-        for (const v of visits.sort((a, b) => a.at - b.at)) {
-          if (v.doneAt > cutoff) continue; // leave the present to the live simulator
-          number += 1;
-          const wait = (v.calledAt - v.at) / MIN;
-          const rating = !v.missed && !v.transferredTo && chance(0.35) ? Math.max(1, Math.min(5, Math.round((wait < 15 ? 4.6 : wait < 30 ? 3.9 : 3) + between(-1, 0.6)))) : null;
-          insert.run(
-            v.id, venue.id, services[v.line].id, key, number, v.name, v.lang, v.source,
-            v.missed ? 'no_show' : 'done', v.priority ? 1 : 0, v.priority ? pick(['Senior citizen', 'Pregnancy', 'Child under 2']) : null,
-            v.counterId, v.from ?? null, v.transferredTo ?? null, rating,
-            Math.round(v.at), Math.round(v.at), Math.round(v.calledAt), Math.round(v.doneAt),
-          );
-          count += 1;
-        }
+    const doctor = runLine(arrivals.filter((a) => a.line === 'C'), countersFor('C'), 'C');
+    // After seeing the doctor, many go on to the lab or the pharmacy.
+    const onward = [];
+    for (const v of doctor) {
+      if (v.missed || v.doneAt > cutoff) continue;
+      const r = Math.random();
+      if (r < 0.45 || r < 0.6) {
+        const next = r < 0.45 ? 'P' : 'L';
+        const id = randomUUID();
+        v.transferredTo = id;
+        onward.push({ ...v, id, line: next, at: v.doneAt, from: v.id, missed: false });
       }
     }
-  });
-  return count;
+    const lab = runLine([...arrivals.filter((a) => a.line === 'L'), ...onward.filter((a) => a.line === 'L')], countersFor('L'), 'L');
+    const pharmacy = runLine([...arrivals.filter((a) => a.line === 'P'), ...onward.filter((a) => a.line === 'P')], countersFor('P'), 'P');
+
+    for (const visits of [doctor, lab, pharmacy]) {
+      let number = 0;
+      for (const v of visits.sort((a, b) => a.at - b.at)) {
+        if (v.doneAt > cutoff) continue; // leave the present to the live simulator
+        number += 1;
+        const wait = (v.calledAt - v.at) / MIN;
+        const rating = !v.missed && !v.transferredTo && chance(0.35) ? Math.max(1, Math.min(5, Math.round((wait < 15 ? 4.6 : wait < 30 ? 3.9 : 3) + between(-1, 0.6)))) : null;
+        rows.push({
+          id: v.id,
+          venue_id: venue.id,
+          service_id: services[v.line].id,
+          day_key: key,
+          number,
+          name: v.name,
+          lang: v.lang,
+          source: v.source,
+          status: v.missed ? 'no_show' : 'done',
+          priority: v.priority ? 1 : 0,
+          priority_reason: v.priority ? pick(['Senior citizen', 'Pregnancy', 'Child under 2']) : null,
+          counter_id: v.counterId,
+          transferred_from: v.from ?? null,
+          transferred_to: v.transferredTo ?? null,
+          rating,
+          created_at: Math.round(v.at),
+          queued_at: Math.round(v.at),
+          called_at: Math.round(v.calledAt),
+          done_at: Math.round(v.doneAt),
+        });
+      }
+    }
+  }
+  return db.insertHistory(rows);
 }
 
 /** Keeps today's line moving: new arrivals, calls, people who wander off, referrals to the pharmacy. */
 export function startSimulator({ db, broadcast, announce, push, slug = DEMO_SLUG, speed = 1 }) {
   const timers = new Set();
+  let stopped = false;
   const later = (ms, fn) => {
-    const t = setTimeout(() => {
+    const t = setTimeout(async () => {
       timers.delete(t);
+      if (stopped) return;
       try {
-        fn();
+        await fn();
       } catch (err) {
         console.error('demo simulator:', err.message);
       }
@@ -163,62 +171,69 @@ export function startSimulator({ db, broadcast, announce, push, slug = DEMO_SLUG
     timers.add(t);
   };
   const venue = () => db.venue(slug);
-  const byPrefix = () => Object.fromEntries(db.services(venue().id).map((s) => [s.prefix, s]));
+  const byPrefix = async (v) => Object.fromEntries((await db.services(v.id)).map((s) => [s.prefix, s]));
+  const waitingCount = async (v) => (await db.todaysTickets(v)).filter((t) => t.status === 'waiting').length;
 
-  const arrive = () => {
-    const v = venue();
-    const s = byPrefix();
-    const waiting = db.todaysTickets(v).filter((t) => t.status === 'waiting').length;
-    if (waiting < 12 && v.intake_open) {
-      const r = Math.random();
-      const line = r < 0.7 ? 'C' : r < 0.88 ? 'L' : 'P';
-      db.issueTicket(v, {
-        serviceId: s[line].id,
-        name: pick(NAMES),
-        lang: pick(LANGS),
-        source: chance(0.6) ? 'phone' : chance(0.5) ? 'desk' : 'kiosk',
-        priority: chance(0.06) ? 1 : 0,
-        reason: 'Senior citizen',
-      });
-      broadcast(v);
+  const arrive = async () => {
+    try {
+      const v = await venue();
+      const s = await byPrefix(v);
+      if ((await waitingCount(v)) < 12 && v.intake_open) {
+        const r = Math.random();
+        const line = r < 0.7 ? 'C' : r < 0.88 ? 'L' : 'P';
+        await db.issueTicket(v, {
+          serviceId: s[line].id,
+          name: pick(NAMES),
+          lang: pick(LANGS),
+          source: chance(0.6) ? 'phone' : chance(0.5) ? 'desk' : 'kiosk',
+          priority: chance(0.06) ? 1 : 0,
+          reason: 'Senior citizen',
+        });
+        await broadcast(v);
+      }
+    } finally {
+      later(between(8_000, 20_000), arrive);
     }
-    later(between(8_000, 20_000), arrive);
   };
 
-  const work = (counterId) => {
-    const v = venue();
-    const counter = db.counter(v.id, counterId);
-    const s = byPrefix();
-    if (counter?.status === 'open') {
-      const current = counter.current_ticket_id && db.ticket(counter.current_ticket_id);
-      if (current && current.status === 'called' && current.prefix === 'C' && chance(0.4)) {
-        const { finished, created } = db.transfer(v, counterId, s[chance(0.75) ? 'P' : 'L'].id);
-        broadcast(v, [finished, created]);
-        push.notify(created, 'moved', { line: created.service_name }).catch(() => {});
-      } else if (current && current.status === 'called' && chance(0.07)) {
-        const { ticket } = db.hold(v, counterId);
-        broadcast(v, [ticket]);
+  const work = async (counterId) => {
+    let isDoctor = false;
+    try {
+      const v = await venue();
+      const counter = await db.counter(v.id, counterId);
+      const s = await byPrefix(v);
+      isDoctor = Boolean(counter?.serviceIds.includes(s.C.id));
+      if (counter?.status === 'open') {
+        const current = counter.current_ticket_id && (await db.ticket(counter.current_ticket_id));
+        if (current && current.status === 'called' && current.prefix === 'C' && chance(0.4)) {
+          const { finished, created } = await db.transfer(v, counterId, s[chance(0.75) ? 'P' : 'L'].id);
+          await broadcast(v, [finished, created]);
+          push.notify(created, 'moved', { line: created.service_name }).catch(() => {});
+        } else if (current && current.status === 'called' && chance(0.07)) {
+          const { ticket } = await db.hold(v, counterId);
+          await broadcast(v, [ticket]);
+        }
+        const { finished, called } = await db.callNext(v, counterId);
+        await broadcast(v, [finished, called]);
+        if (called) {
+          announce(v, called, counter);
+          push.notify(called, 'called', { counter: counter.name }).catch(() => {});
+        }
       }
-      const { finished, called } = db.callNext(v, counterId);
-      broadcast(v, [finished, called]);
-      if (called) {
-        announce(v, called, counter);
-        push.notify(called, 'called', { counter: counter.name }).catch(() => {});
-      }
+    } finally {
+      later(isDoctor ? between(30_000, 75_000) : between(20_000, 45_000), () => work(counterId));
     }
-    const isDoctor = counter?.serviceIds.includes(s.C.id);
-    later(isDoctor ? between(30_000, 75_000) : between(20_000, 45_000), () => work(counterId));
   };
 
   // Open on a busy morning rather than an empty room: a few people waiting and every counter busy.
-  const warmUp = () => {
-    const v = venue();
-    const s = byPrefix();
+  const warmUp = async () => {
+    const v = await venue();
+    const s = await byPrefix(v);
     const now = Date.now();
-    if (db.todaysTickets(v).filter((t) => t.status === 'waiting').length >= 4) return;
+    if ((await waitingCount(v)) >= 4) return;
     const plan = ['C', 'C', 'L', 'C', 'P', 'C', 'C', 'L', 'C', 'C', 'P', 'C'];
-    plan.forEach((line, i) =>
-      db.issueTicket(v, {
+    for (const [i, line] of plan.entries()) {
+      await db.issueTicket(v, {
         serviceId: s[line].id,
         name: pick(NAMES),
         lang: pick(LANGS),
@@ -226,14 +241,20 @@ export function startSimulator({ db, broadcast, announce, push, slug = DEMO_SLUG
         priority: i === 6 ? 1 : 0,
         reason: i === 6 ? 'Senior citizen' : null,
         now: now - (plan.length - i) * 70_000,
-      }),
-    );
-    for (const c of db.counters(v.id)) if (!c.current_ticket_id) db.callNext(v, c.id, now - between(20_000, 200_000));
-    broadcast(v);
+      });
+    }
+    for (const c of await db.counters(v.id)) if (!c.current_ticket_id) await db.callNext(v, c.id, now - Math.round(between(20_000, 200_000)));
+    await broadcast(v);
   };
 
-  warmUp();
-  later(1_500, arrive);
-  db.counters(venue().id).forEach((c, i) => later(6_000 + i * 5_000, () => work(c.id)));
-  return () => timers.forEach(clearTimeout);
+  later(0, async () => {
+    await warmUp();
+    later(1_500, arrive);
+    const v = await venue();
+    (await db.counters(v.id)).forEach((c, i) => later(6_000 + i * 5_000, () => work(c.id)));
+  });
+  return () => {
+    stopped = true;
+    timers.forEach(clearTimeout);
+  };
 }

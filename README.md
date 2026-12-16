@@ -66,26 +66,26 @@ flowchart LR
   P[Patient phone] -- "POST /tickets" --> S
   K[Kiosk tablet] -- "POST /tickets" --> S
   C[Counter screen] -- "POST /counters/:id/next" --> S
-  S[Node.js + Express] -- "SQL in a transaction" --> D[(SQLite)]
+  S[Node.js + Express] -- "SQL in a transaction" --> D[(SQLite or PostgreSQL)]
   S -- "Socket.IO rooms" --> P
   S -- "Socket.IO rooms" --> C
   S -- "Socket.IO rooms" --> B[TV board]
   S -- "Web Push" --> W[Push service] --> P
 ```
 
-- **One write path, many listeners.** Every change goes through a REST call that writes to SQLite inside a transaction. The server then pushes fresh views to Socket.IO rooms: one public room per clinic (boards and phones), one staff room (needs the staff key) and one room per ticket.
-- **No double calls.** "Call next" closes the counter's current visit and claims the next patient across the counter's lines inside one `BEGIN IMMEDIATE` transaction, so presses from different counters are handled one at a time.
+- **One write path, many listeners.** Every change goes through a REST call that writes to the database (SQLite or PostgreSQL) inside a transaction. The server then pushes fresh views to Socket.IO rooms: one public room per clinic (boards and phones), one staff room (needs the staff key) and one room per ticket.
+- **No double calls.** "Call next" closes the counter's current visit and claims the next patient across the counter's lines inside one transaction, so presses from different counters are handled one at a time: SQLite uses `BEGIN IMMEDIATE`; PostgreSQL locks the clinic's row (`SELECT … FOR NO KEY UPDATE`) and only claims a patient who is still waiting, which holds even with several server instances. Token numbers are unique per line and day in the schema as well.
 - **Pure queue logic.** Ordering (priority, then arrival), wait estimates, holds, daily stats and analytics live in `server/queue.js` with no I/O. The client imports the same module to work out your place in line from each live update.
 - **Honest wait estimates.** Each line uses the rolling average of its last 20 visits and its open counters, and says "paused" instead of guessing when every counter for that line is closed.
 - **Alerts that survive a closed tab.** A service worker receives Web Push messages. VAPID keys come from the environment or are created once and kept in the database. Dead subscriptions (404 or 410) are removed on the next send.
 - **Privacy by shape.** The public view carries token numbers and counter names only. Names stay in the staff room and are not in the CSV export. Tests check both.
 - **Keys.** Staff and admin keys are random 144-bit secrets, stored as SHA-256 hashes and compared in constant time. Joining and creating clinics are rate-limited per device. CSV cells are escaped against spreadsheet formula injection.
 - **Daily reset.** Token numbers start again at 001 at local midnight in the clinic's own time zone (India time by default).
-- **No native dependencies.** Storage uses Node's built-in `node:sqlite`, so it installs and deploys anywhere Node 22 runs.
+- **No native dependencies.** SQLite storage uses Node's built-in `node:sqlite`, and PostgreSQL uses the pure-JavaScript `pg` driver, so it installs and deploys anywhere Node 22 runs.
 
 ## Stack
 
-Node.js 22, Express 5, Socket.IO 4, SQLite (`node:sqlite`), web-push, React 19, React Router 7, Vite. Tests use Node's built-in test runner with real HTTP and WebSocket clients.
+Node.js 22, Express 5, Socket.IO 4, SQLite (`node:sqlite`) or PostgreSQL (`pg`), web-push, React 19, React Router 7, Vite. Tests use Node's built-in test runner with real HTTP and WebSocket clients.
 
 ## Run it locally
 
@@ -100,7 +100,9 @@ For development with hot reload, run `npm run dev:server` and `npm run dev:clien
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
-| `DATABASE_FILE` | `data/nextup.db` | SQLite file (`:memory:` for a throwaway run) |
+| `DATABASE_URL` | unset | PostgreSQL connection string. When set, NextUp stores everything in PostgreSQL instead of SQLite (see [Storage](#storage)) |
+| `PGSSLMODE` | unset | `require` turns on SSL when the connection string has no `sslmode` (see [Storage](#storage)) |
+| `DATABASE_FILE` | `data/nextup.db` | SQLite file, used when `DATABASE_URL` is not set (`:memory:` for a throwaway run) |
 | `DEMO` | off | `1` creates the Sunrise Family Clinic demo with 30 days of history and keeps its lines moving |
 | `DEMO_SPEED` | `1` | Speeds up the demo's patients and counters |
 | `PUBLIC_URL` | request host | Base URL printed inside QR codes and slips |
@@ -108,28 +110,55 @@ For development with hot reload, run `npm run dev:server` and `npm run dev:clien
 
 Push alerts need HTTPS (or `localhost`). On iPhone they work once the page is added to the Home Screen.
 
+## Storage
+
+NextUp has two storage engines with the same behaviour, picked once at startup (`server/store.js`), which logs `Storage: SQLite (…)` or `Storage: PostgreSQL`:
+
+- **SQLite (default).** With no `DATABASE_URL`, data lives in the file `DATABASE_FILE` (`data/nextup.db`). Nothing to set up; this is what local development and `npm test` use.
+- **PostgreSQL.** Set `DATABASE_URL` to a connection string and NextUp uses PostgreSQL (`server/postgres.js`, via `pg` with a connection pool). Use this on hosts whose disk is wiped on redeploy, such as Render's free plan, or when you run more than one server instance. On first start it creates its tables; schema changes are numbered migrations recorded in a `schema_migrations` table, so starting again (or two instances starting together) is safe.
+
+**Getting a free PostgreSQL database.** Create one on [Neon](https://neon.tech), [Supabase](https://supabase.com) or [Render Postgres](https://render.com/docs/postgresql) (you create the account and the database), then copy its connection string, for example `postgresql://user:password@host/dbname?sslmode=require`.
+
+**Where the connection string goes.** Put it in your host's environment settings (on Render: the service's *Environment* tab, where `render.yaml` already lists `DATABASE_URL` for you to fill in). It contains the database password, so never commit it to the repository, a `.env` file in git, the Dockerfile or `render.yaml`. NextUp never prints it.
+
+**SSL.** Hosted databases need SSL. Keep `?sslmode=require` in the connection string (Neon and Supabase include it), or set `PGSSLMODE=require`. With `require` the connection is encrypted but the server's certificate is not checked (`ssl: { rejectUnauthorized: false }`), which is what these hosts need from Node; use `sslmode=verify-full` to also check the certificate. Without either setting, NextUp connects without SSL, as for a database on your own machine.
+
+**Moving data.** The two engines do not sync; switching engines starts with an empty database (the demo clinic seeds itself again with `DEMO=1`).
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-42 tests in four files:
+48 tests in five files run on SQLite. Set `PG_TEST_URL` to also run the storage, API and Socket.IO tests against PostgreSQL, plus the PostgreSQL-only tests (84 tests in all):
+
+```bash
+# in one terminal: a throwaway PostgreSQL 16 server
+docker run --rm -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+# in another
+PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres npm test
+```
+
+Each PostgreSQL store under test gets its own freshly created database named `nextup_test_<random>`, dropped again afterwards. CI runs both engines, with a `postgres:16` service.
 
 - `queue.test.js` covers ordering with priority and holds, picking the next patient across several lines, wait estimates, the time-zone day reset, daily stats and the analytics numbers.
 - `i18n.test.js` checks that Hindi and Bengali have every phrase, that unknown languages fall back to English, that spoken tokens are read letter by letter and digit by digit, and that waits are worded in the patient's language.
-- `db.test.js` covers per-line numbering and the daily reset, two counters calling at once, "not here yet" then missed, transfers that keep name and priority, priority changes, one rating per visit, staff and admin keys, and the activity log.
+- `db.test.js` covers per-line numbering and the daily reset, two counters calling at once, "not here yet" then missed, transfers that keep name and priority, priority changes, one rating per visit, staff and admin keys, the 30-day demo history and its analytics, and the activity log.
 - `api.test.js` runs the server over real HTTP and Socket.IO: setting up a clinic, joining and watching live, closed intake, staff and admin keys, desk walk-ins with priority, a transfer that the phone follows, "soon" and "called" pushes in Hindi and removal of dead subscriptions, leaving and rating, analytics and CSV, read-only demo settings, the QR code and the rate limit.
+- `postgres.test.js` checks the SSL settings taken from the connection string and, with `PG_TEST_URL`, migrations run twice and by two servers at once, SQLite-shaped rows, 20 people joining one line at once, 20 counters calling at once across two server instances, someone leaving while being called, and two clinics claiming the same link name.
 
 ## Deploy
 
-The repo includes a `render.yaml` blueprint for Render's free web service, which supports WebSockets. Create a Blueprint from this repo and it builds with `npm ci && npm run build` and starts with `npm start`. On the free plan the instance sleeps when idle and its disk resets on redeploy, which suits the self-seeding demo. For real use, attach a persistent disk, point `DATABASE_FILE` at it and set the VAPID keys.
+The repo includes a `render.yaml` blueprint for Render's free web service, which supports WebSockets. Create a Blueprint from this repo and it builds with `npm ci && npm run build` and starts with `npm start`. On the free plan the instance sleeps when idle and its disk resets on redeploy, which suits the self-seeding demo. For real use, either create a free PostgreSQL database and paste its connection string into the `DATABASE_URL` setting in Render's dashboard (see [Storage](#storage)), or attach a persistent disk and point `DATABASE_FILE` at it; also set the VAPID keys.
 
 A `Dockerfile` is included for any container host:
 
 ```bash
 docker build -t nextup .
 docker run -p 3000:3000 -v nextup-data:/data -e DEMO=1 nextup
+# or with PostgreSQL, passing the connection string from your shell's environment at run time:
+docker run -p 3000:3000 -e DATABASE_URL -e DEMO=1 nextup
 ```
 
 ## Ideas for later
