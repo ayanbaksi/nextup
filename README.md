@@ -6,11 +6,9 @@ Built for the clinics, labs and pharmacies where the line is still a paper slip 
 
 > **Live demo:** https://nextup-yk8h.onrender.com ([guided tour](https://nextup-yk8h.onrender.com/?tour=1)). It is on a free plan, so the first visit can take up to a minute to wake it. The demo clinic runs on its own, so the lines keep moving. Staff key `demo` opens the counter screen, kiosk and analytics; `demo-admin` opens settings.
 
-| Phone: waiting | Phone: your turn | Phone: sent on to the pharmacy |
-| --- | --- | --- |
-| ![Waiting slip](docs/screenshots/ticket-waiting.png) | ![Called slip](docs/screenshots/ticket-called.png) | ![Moved to the next line](docs/screenshots/ticket-moved.png) |
-
-![Waiting room board, reading out a call](docs/screenshots/board-call.png)
+| The clinic floor, live | What one more room changes |
+| --- | --- |
+| ![The clinic floor, live](docs/screenshots/home.jpg) | ![What one more room changes](docs/screenshots/planner.jpg) |
 
 ## What it does
 
@@ -40,17 +38,13 @@ Built for the clinics, labs and pharmacies where the line is still a paper slip 
 
 ## Screens
 
-| Counter screen | Analytics |
-| --- | --- |
-| ![Counter screen](docs/screenshots/staff.png) | ![Analytics](docs/screenshots/analytics.png) |
+| Counter screen | Waiting room board | Rooms needed each hour |
+| --- | --- | --- |
+| ![Counter screen](docs/screenshots/staff.jpg) | ![Waiting room board](docs/screenshots/board.jpg) | ![Rooms needed each hour](docs/screenshots/rooms-per-hour.jpg) |
 
-| Kiosk, slip printed in Hindi | Settings |
+| Kiosk | Patient’s phone |
 | --- | --- |
-| ![Kiosk](docs/screenshots/kiosk-printed.png) | ![Settings](docs/screenshots/admin.png) |
-
-| Join in Hindi | Landing page |
-| --- | --- |
-| ![Join page in Hindi](docs/screenshots/join-hindi.png) | ![Landing page](docs/screenshots/home.png) |
+| ![Kiosk](docs/screenshots/kiosk.jpg) | ![Patient’s phone](docs/screenshots/ticket.jpg) |
 
 | Route | Who it is for |
 | --- | --- |
