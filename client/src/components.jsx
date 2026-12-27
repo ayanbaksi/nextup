@@ -17,9 +17,13 @@ export function LiveBadge() {
 export function Brand({ to = '/' }) {
   return (
     <Link to={to} className="brand" aria-label="NextUp home">
-      <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true">
-        <rect width="64" height="64" rx="14" fill="currentColor" />
-        <path d="M14 18h36v8a6 6 0 0 0 0 12v8H14v-8a6 6 0 0 0 0-12z" fill="var(--paper)" />
+      <svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#16294d" />
+        <g fill="none" strokeWidth="8">
+          <path d="M0 54h36a8 8 0 0 0 8-8V0" stroke="#1f5eff" />
+          <path d="M0 40h22a8 8 0 0 0 8-8V0" stroke="#ffb21a" />
+          <path d="M0 26h8a8 8 0 0 0 8-8V0" stroke="#0fae74" />
+        </g>
       </svg>
       NextUp
     </Link>
@@ -27,9 +31,9 @@ export function Brand({ to = '/' }) {
 }
 
 /** The paper token slip: the one thing people hold on to while they wait. */
-export function Slip({ token, venue, children, label = 'Token', tone = 'paper', compact = false }) {
+export function Slip({ token, venue, children, label = 'Token', tone = 'paper', line = 0 }) {
   return (
-    <div className={`slip slip--${tone}${compact ? ' slip--compact' : ''}`}>
+    <div className={`slip slip--${tone} tone-${line}`}>
       <div className="slip__head">{venue}</div>
       <div className="slip__label">{label}</div>
       <div className="slip__token" aria-label={`Token ${token}`}>
@@ -61,6 +65,7 @@ export function LangSwitch({ lang, onChange }) {
 export function StaffNav({ slug, active }) {
   const links = [
     ['staff', 'Counters'],
+    ['plan', 'Planner'],
     ['analytics', 'Analytics'],
     ['admin', 'Settings'],
     ['kiosk', 'Kiosk'],

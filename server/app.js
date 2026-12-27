@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { Server } from 'socket.io';
 import QRCode from 'qrcode';
 import { computeAnalytics, computeStats, labelOf, orderWaiting, publicSnapshot, ticketView } from './queue.js';
+import { weekForecast } from './planner.js';
 import { isLang } from './i18n.js';
 import { createPush } from './push.js';
 
@@ -105,7 +106,7 @@ export function createApp({ db, publicUrl, joinLimit = { windowMs: 60_000, max: 
     const [services, counters, activity] = await Promise.all([db.services(venue.id), db.counters(venue.id), db.events(venue.id, 25)]);
     return {
       ...snapshot,
-      allServices: services.map((s) => ({ id: s.id, name: s.name, prefix: s.prefix, active: Boolean(s.active) })),
+      allServices: services.map((s, i) => ({ id: s.id, name: s.name, prefix: s.prefix, tone: i % 8, active: Boolean(s.active) })),
       counters: counters.map((c) => {
         const t = c.current_ticket_id ? byId.get(c.current_ticket_id) : null;
         return {
@@ -227,7 +228,7 @@ export function createApp({ db, publicUrl, joinLimit = { windowMs: 60_000, max: 
 
   app.get('/api/venues/:slug/qr.svg', loadVenue, async (req, res) => {
     const target = req.query.t && typeof req.query.t === 'string' && /^[0-9a-f-]{36}$/.test(req.query.t) ? `/t/${req.query.t}` : `/v/${req.venue.slug}`;
-    const svg = await QRCode.toString(`${originOf(req)}${target}`, { type: 'svg', margin: 1, color: { dark: '#13302A', light: '#0000' } });
+    const svg = await QRCode.toString(`${originOf(req)}${target}`, { type: 'svg', margin: 1, color: { dark: '#121A2B', light: '#0000' } });
     res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
   });
 
@@ -367,6 +368,24 @@ export function createApp({ db, publicUrl, joinLimit = { windowMs: 60_000, max: 
     res.json(computeAnalytics(tickets, { days, timeZone: req.venue.time_zone, services, counters }));
   });
 
+  /** The coming week, hour by hour, from the last four. The browser does the what-if maths on top. */
+  staff.get('/plan', async (req, res) => {
+    const [tickets, services, counters] = await Promise.all([
+      db.ticketsSince(req.venue, Date.now() - 29 * DAY_MS),
+      db.services(req.venue.id),
+      db.counters(req.venue.id),
+    ]);
+    const forecast = weekForecast(tickets, { services, timeZone: req.venue.time_zone });
+    const fallback = req.venue.default_service_seconds;
+    res.json({
+      ...forecast,
+      lines: services
+        .map((s, i) => ({ id: s.id, name: s.name, prefix: s.prefix, tone: i % 8, active: Boolean(s.active), visitSeconds: forecast.visitSeconds[s.id] ?? fallback }))
+        .filter((s) => s.active),
+      rooms: counters.map((c) => ({ id: c.id, name: c.name, serviceIds: c.serviceIds })),
+    });
+  });
+
   staff.get('/export.csv', async (req, res) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
     const tickets = await db.ticketsSince(req.venue, Date.now() - days * DAY_MS);
@@ -411,7 +430,7 @@ export function createApp({ db, publicUrl, joinLimit = { windowMs: 60_000, max: 
     intakeOpen: Boolean(venue.intake_open),
     announceLang: venue.announce_lang,
     locked: Boolean(venue.locked),
-    services: (await db.services(venue.id)).map((s) => ({ id: s.id, name: s.name, prefix: s.prefix, active: Boolean(s.active) })),
+    services: (await db.services(venue.id)).map((s, i) => ({ id: s.id, name: s.name, prefix: s.prefix, tone: i % 8, active: Boolean(s.active) })),
     counters: (await db.counters(venue.id)).map((c) => ({ id: c.id, name: c.name, serviceIds: c.serviceIds })),
   });
 

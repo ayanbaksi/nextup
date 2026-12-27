@@ -46,17 +46,30 @@ export default function Board() {
         <h1>{venue.name}</h1>
         {lastCall && (
           <p className="board__last" key={`${lastCall.token}-${lastCall.counter}`}>
-            <span className="led led--small">{lastCall.token}</span> → {lastCall.counter}
+            <span className="led led--small">{lastCall.token}</span> {lastCall.counter}
           </p>
+        )}
+        {!sound && (
+          <button
+            className="board__sound"
+            onClick={() => {
+              unlockAudio();
+              window.speechSynthesis?.getVoices();
+              setSound(true);
+              chime();
+            }}
+          >
+            Turn on sound
+          </button>
         )}
         <span className="board__clock">{time}</span>
       </header>
 
       <section className="board__grid" style={{ '--cols': Math.min(Math.max(cols, 1), 4) }} aria-live="polite">
         {snapshot.counters.map((c) => (
-          <div key={c.id} className={`board__cell${lit === c.name ? ' board__cell--lit' : ''}${c.status === 'paused' ? ' board__cell--paused' : ''}`}>
+          <div key={c.id} className={`board__cell tone-${snapshot.services.find((s) => c.serviceIds.includes(s.id))?.tone ?? 0}${lit === c.name ? ' board__cell--lit' : ''}${c.status === 'paused' ? ' board__cell--paused' : ''}`}>
             <span className="board__counter">{c.name}</span>
-            <span className={`led led--board${c.nowServing ? '' : ' led--idle'}`}>{c.status === 'paused' ? '—' : c.nowServing ?? '—'}</span>
+            <span className={`led led--board${c.nowServing ? '' : ' led--idle'}`}>{c.status === 'paused' ? w.closed : (c.nowServing ?? w.free)}</span>
           </div>
         ))}
       </section>
@@ -64,7 +77,7 @@ export default function Board() {
       <footer className="board__foot">
         <div className="board__lines">
           {snapshot.services.map((s) => (
-            <div key={s.id} className="board__next">
+            <div key={s.id} className={`board__next tone-${s.tone}`}>
               <span className="board__line-name">
                 <b>{s.prefix}</b> {s.name}
               </span>
@@ -74,7 +87,7 @@ export default function Board() {
                     {tok}
                   </span>
                 ))}
-                {s.waiting.length === 0 && <span className="board__none">—</span>}
+                {s.waiting.length === 0 && <span className="board__none">0</span>}
                 {s.waiting.length > 6 && <span className="board__more">+{s.waiting.length - 6}</span>}
               </span>
             </div>
@@ -92,19 +105,6 @@ export default function Board() {
         </div>
       )}
 
-      {!sound && (
-        <button
-          className="board__sound"
-          onClick={() => {
-            unlockAudio();
-            window.speechSynthesis?.getVoices();
-            setSound(true);
-            chime();
-          }}
-        >
-          Turn on sound for calls
-        </button>
-      )}
     </main>
   );
 }

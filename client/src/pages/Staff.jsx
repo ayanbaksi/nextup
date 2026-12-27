@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Brand, LiveBadge, StaffNav } from '../components.jsx';
 import { api, mmss, useNow } from '../lib.js';
-import { humanWait } from '../../../server/queue.js';
+import { estimateWaitSeconds, humanWait } from '../../../server/queue.js';
 import { KeyGate, PrintSlip, printWhenReady, useStaffView } from '../staff.jsx';
 
 const REASONS = ['Senior citizen', 'Pregnant', 'Emergency', 'Disability', 'Child under 5'];
@@ -32,7 +32,15 @@ function ArrivalsChart({ hours }) {
   );
 }
 
-function Counter({ counter, services, act, busy }) {
+/** What reopening a paused counter would do for the next person who joins. */
+function Reopen({ counter, lines }) {
+  const line = lines.filter((l) => counter.serviceIds.includes(l.id)).sort((a, b) => b.waiting.length - a.waiting.length)[0];
+  if (!line?.waiting.length) return 'Paused. Nobody is waiting for it.';
+  const then = humanWait(estimateWaitSeconds({ ahead: line.waiting.length, openCounters: line.openCounters + 1, avgServiceSeconds: line.avgServiceSeconds }));
+  return line.openCounters ? `Paused. Reopening it cuts the ${line.name.toLowerCase()} wait from ${humanWait(line.nextWaitSeconds)} to ${then.replace('about ', '')}.` : `Paused. ${line.waiting.length} waiting for ${line.name.toLowerCase()} and no counter is open.`;
+}
+
+function Counter({ counter, services, lines, act, busy }) {
   const now = useNow();
   const paused = counter.status === 'paused';
   const cur = counter.current;
@@ -43,7 +51,7 @@ function Counter({ counter, services, act, busy }) {
         <h2>{counter.name}</h2>
         <span className="counter__lines">
           {counter.serviceIds.map((id) => (
-            <span key={id} className="chip" title={services.find((s) => s.id === id)?.name}>
+            <span key={id} className={`chip tone-${services.find((s) => s.id === id)?.tone}`} title={services.find((s) => s.id === id)?.name}>
               {services.find((s) => s.id === id)?.prefix}
             </span>
           ))}
@@ -54,7 +62,7 @@ function Counter({ counter, services, act, busy }) {
       </header>
       {cur ? (
         <div className="counter__current">
-          <span className="counter__token">{cur.token}</span>
+          <span className={`counter__token tone-${services.find((s) => s.id === cur.serviceId)?.tone}`}>{cur.token}</span>
           <span className="counter__who">
             {cur.name ?? 'No name given'}
             <small>
@@ -65,7 +73,7 @@ function Counter({ counter, services, act, busy }) {
           </span>
         </div>
       ) : (
-        <div className="counter__current counter__current--empty">{paused ? 'Paused' : 'Nobody at this counter'}</div>
+        <div className="counter__current counter__current--empty">{paused ? <Reopen counter={counter} lines={lines} /> : 'Nobody at this counter'}</div>
       )}
       <div className="counter__actions">
         <button className="btn btn--primary counter__next" disabled={busy || paused} onClick={() => act(counter.id, 'next')}>
@@ -138,7 +146,7 @@ function DeskForm({ slug, staffKey, services, venueName, onFlash }) {
           <select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
             {services.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.prefix} · {s.name}
+                {s.prefix}, {s.name}
               </option>
             ))}
           </select>
@@ -266,7 +274,7 @@ export default function Staff() {
 
       <section className="counters" aria-label="Counters">
         {view.counters.map((c) => (
-          <Counter key={c.id} counter={c} services={services} act={act} busy={busy} />
+          <Counter key={c.id} counter={c} services={services} lines={view.services} act={act} busy={busy} />
         ))}
       </section>
 
@@ -293,7 +301,7 @@ export default function Staff() {
                 const waited = now - t.joinedAt;
                 return (
                   <li key={t.id} className={`${waited > 30 * 60_000 ? 'long' : ''}${t.priority ? ' prio' : ''}`}>
-                    <span className="queue__token">{t.token}</span>
+                    <span className={`queue__token tone-${services.find((s) => s.id === t.serviceId)?.tone}`}>{t.token}</span>
                     <span className="queue__name">
                       {t.name ?? 'No name given'}
                       <small>
@@ -354,7 +362,7 @@ export default function Staff() {
             <ul className="linestats">
               {view.services.map((s) => (
                 <li key={s.id}>
-                  <span className="chip">{s.prefix}</span>
+                  <span className={`chip tone-${s.tone}`}>{s.prefix}</span>
                   <span>{s.name}</span>
                   <span>{s.waiting.length} waiting</span>
                   <span>{s.openCounters ? `next ${short(s.nextWaitSeconds)}` : 'closed'}</span>

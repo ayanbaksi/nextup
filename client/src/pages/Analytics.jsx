@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Brand, LiveBadge, StaffNav } from '../components.jsx';
 import { api } from '../lib.js';
 import { humanWait } from '../../../server/queue.js';
@@ -112,7 +112,7 @@ function Heatmap({ grid, bind }) {
           <span key={`d${d}`} className="heat__d">
             {DAYS[d]}
           </span>,
-          ...hours.map((h) => <span key={`${d}-${h}`} className={`heat__cell s${step(row[h])}`} {...bind(`${DAYS[d]} ${h}:00 to ${h + 1}:00 · ${row[h]} arrivals`)} />),
+          ...hours.map((h) => <span key={`${d}-${h}`} className={`heat__cell s${step(row[h])}`} {...bind(`${DAYS[d]} ${h}:00 to ${h + 1}:00, ${row[h]} arrivals`)} />),
         ])}
       </div>
       <figcaption className="heat__legend">
@@ -186,7 +186,7 @@ export default function Analytics() {
       {failure && <p className="notice notice--error">{failure}</p>}
       {!data ? (
         <p className="empty" aria-busy="true">
-          Crunching the numbers…
+          Adding up the visits
         </p>
       ) : (
         <>
@@ -231,7 +231,7 @@ export default function Analytics() {
                 labels={labels}
                 format={(v) => v}
                 label="Patients who joined each day"
-                tipText={(i) => bind(`${labels[i]} · ${data.daily[i].joined} joined, ${data.daily[i].served} seen, ${data.daily[i].noShows} missed`)}
+                tipText={(i) => bind(`${labels[i]}: ${data.daily[i].joined} joined, ${data.daily[i].served} seen, ${data.daily[i].noShows} missed`)}
               />
             </section>
             <section className="panel">
@@ -241,12 +241,12 @@ export default function Analytics() {
                 labels={labels}
                 format={(v) => `${Math.round(v)}m`}
                 label="Average minutes waited each day"
-                tipText={(i) => bind(`${labels[i]} · average wait ${mins(data.daily[i].avgWaitSeconds)}`)}
+                tipText={(i) => bind(`${labels[i]}: average wait ${mins(data.daily[i].avgWaitSeconds)}`)}
               />
             </section>
             <section className="panel panel--wide">
               <h2>When people arrive</h2>
-              <p className="hint">Darker means busier. Use it to plan which hours need a second doctor or pharmacist.</p>
+              <p className="hint">Darker means busier. The <Link to={`/v/${slug}/plan`}>planner</Link> turns this into rooms per hour.</p>
               <Heatmap grid={data.heatmap} bind={bind} />
             </section>
             <section className="panel">
@@ -256,14 +256,14 @@ export default function Analytics() {
                 labels={[data.waitHistogram[0].label, '', data.waitHistogram.at(-1).label]}
                 format={(v) => v.toLocaleString('en-IN')}
                 label="Number of visits by length of wait"
-                tipText={(i) => bind(`${data.waitHistogram[i].label} min · ${data.waitHistogram[i].count.toLocaleString('en-IN')} visits`)}
+                tipText={(i) => bind(`${data.waitHistogram[i].label} min: ${data.waitHistogram[i].count.toLocaleString('en-IN')} visits`)}
               />
             </section>
             <section className="panel">
               <h2>Ratings</h2>
               <ul className="ratings">
                 {[5, 4, 3, 2, 1].map((r) => (
-                  <li key={r} {...bind(`${r} stars · ${data.ratingCounts[r - 1]} ratings`)}>
+                  <li key={r} {...bind(`${r} stars: ${data.ratingCounts[r - 1]} ratings`)}>
                     <span>{r} ★</span>
                     <span className="ratings__track">
                       <span className="ratings__bar" style={{ width: `${(data.ratingCounts[r - 1] / ratingsMax) * 100}%` }} />
@@ -301,7 +301,7 @@ export default function Analytics() {
                   {data.byService.map((s) => (
                     <tr key={s.id}>
                       <td>
-                        <span className="chip">{s.prefix}</span> {s.name}
+                        <span className={`chip tone-${s.tone}`}>{s.prefix}</span> {s.name}
                       </td>
                       <td>{s.joined.toLocaleString('en-IN')}</td>
                       <td>{mins(s.avgWaitSeconds)}</td>

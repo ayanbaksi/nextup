@@ -68,7 +68,7 @@ export default function Join() {
           <fieldset className="lines">
             <legend>{w.whichLine}</legend>
             {snapshot.services.map((s) => (
-              <label key={s.id} className={`line-option${serviceId === s.id ? ' is-on' : ''}`}>
+              <label key={s.id} className={`line-option tone-${s.tone}${serviceId === s.id ? ' is-on' : ''}`}>
                 <input type="radio" name="service" value={s.id} checked={serviceId === s.id} onChange={() => setServiceId(s.id)} />
                 <span className="line-option__letter" aria-hidden="true">
                   {s.prefix}

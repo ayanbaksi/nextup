@@ -4,7 +4,7 @@
 
 Built for the clinics, labs and pharmacies where the line is still a paper slip and a crowded bench.
 
-> **Live demo:** _link goes here after deploy_. The demo clinic runs on its own, so the lines keep moving. Staff key `demo` opens the counter screen, kiosk and analytics; `demo-admin` opens settings.
+> **Live demo:** https://nextup-yk8h.onrender.com ([guided tour](https://nextup-yk8h.onrender.com/?tour=1)). It is on a free plan, so the first visit can take up to a minute to wake it. The demo clinic runs on its own, so the lines keep moving. Staff key `demo` opens the counter screen, kiosk and analytics; `demo-admin` opens settings.
 
 | Phone: waiting | Phone: your turn | Phone: sent on to the pharmacy |
 | --- | --- | --- |
@@ -21,6 +21,8 @@ Built for the clinics, labs and pharmacies where the line is still a paper slip 
 - **One visit, several stops.** When the doctor sends you to the lab, your phone follows you to the new token by itself.
 - **Leave or rate.** "I can't wait any more" frees your place; after the visit you can leave a 1 to 5 star rating.
 
+- **When to set off.** Say you are 10 minutes away and the page works out when to leave, keeps it up to date as the line moves, and rings when it is time.
+
 **For the front desk and counters**
 - **Separate lines with their own letters.** C001 for the doctor, L001 for the lab, P001 for the pharmacy. Each counter calls from one or more lines.
 - **Priority patients.** Seniors, pregnant women, emergencies and children go to the front of their line, marked in amber on every screen.
@@ -29,9 +31,12 @@ Built for the clinics, labs and pharmacies where the line is still a paper slip 
 - **Walk-ins at the desk.** Staff can add someone without a phone, mark them priority and print their slip.
 
 **For the waiting room and the owner**
-- **TV board.** Big amber numbers per counter, who is next in each line, the clinic's notice, a two-tone chime and a spoken call in the clinic's language, then in English.
+- **TV board.** Big numbers per counter, in the colour of each line, who is next in each line, the clinic's notice, a two-tone chime and a spoken call in the clinic's language, then in English.
 - **Analytics for 7, 30 or 90 days.** Patients per day, average wait per day, a weekday by hour heatmap of when the clinic is busiest, a wait-time histogram, ratings, how people joined, and tables per line and per counter. Export as CSV.
+- **Planner.** The past four weeks become a forecast for the next seven days. Open or close a room, or add patients, and see how long people would wait through that day. Below it, the rooms needed for every hour of the week at the longest wait you accept.
 - **Settings.** Turn new tokens on or off, post a notice, add lines and counters, choose the announcement language, and rotate the staff or admin key when someone leaves (every counter screen signs out at once).
+
+**The look.** Each line is a painted stripe, as on a hospital floor, and keeps its colour on the phone, the kiosk, the counters and the TV. The home page shows the demo clinic as a floor plan where people walk to their room when called. The typeface is Atkinson Hyperlegible, made for people with low vision. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> jumps to any screen.
 
 ## Screens
 
@@ -55,6 +60,7 @@ Built for the clinics, labs and pharmacies where the line is still a paper slip 
 | `/v/:slug/staff` | Counter screen (staff key) |
 | `/v/:slug/kiosk` | Front-desk kiosk that prints slips (staff key) |
 | `/v/:slug/board` | Waiting room TV |
+| `/v/:slug/plan` | Planner: forecast, what-if and rooms per hour (staff key) |
 | `/v/:slug/analytics` | Analytics and CSV export (staff key) |
 | `/v/:slug/admin` | Settings (admin key) |
 | `/v/:slug/poster` | Printable QR poster |
@@ -76,6 +82,7 @@ flowchart LR
 - **One write path, many listeners.** Every change goes through a REST call that writes to the database (SQLite or PostgreSQL) inside a transaction. The server then pushes fresh views to Socket.IO rooms: one public room per clinic (boards and phones), one staff room (needs the staff key) and one room per ticket.
 - **No double calls.** "Call next" closes the counter's current visit and claims the next patient across the counter's lines inside one transaction, so presses from different counters are handled one at a time: SQLite uses `BEGIN IMMEDIATE`; PostgreSQL locks the clinic's row (`SELECT … FOR NO KEY UPDATE`) and only claims a patient who is still waiting, which holds even with several server instances. Token numbers are unique per line and day in the schema as well.
 - **Pure queue logic.** Ordering (priority, then arrival), wait estimates, holds, daily stats and analytics live in `server/queue.js` with no I/O. The client imports the same module to work out your place in line from each live update.
+- **Planning maths you can check.** `server/planner.js` weighs the same weekday six times as much as other days. The what-if plays a day 40 times with random arrivals and visit lengths, from a fixed seed, so only the rooms differ between two plans. Rooms per hour use the Erlang C queueing formula. The forecast does not know about holidays, and it treats the lines as independent.
 - **Honest wait estimates.** Each line uses the rolling average of its last 20 visits and its open counters, and says "paused" instead of guessing when every counter for that line is closed.
 - **Alerts that survive a closed tab.** A service worker receives Web Push messages. VAPID keys come from the environment or are created once and kept in the database. Dead subscriptions (404 or 410) are removed on the next send.
 - **Privacy by shape.** The public view carries token numbers and counter names only. Names stay in the staff room and are not in the CSV export. Tests check both.
@@ -131,7 +138,7 @@ NextUp has two storage engines with the same behaviour, picked once at startup (
 npm test
 ```
 
-48 tests in five files run on SQLite. Set `PG_TEST_URL` to also run the storage, API and Socket.IO tests against PostgreSQL, plus the PostgreSQL-only tests (84 tests in all):
+53 tests in six files run on SQLite. Set `PG_TEST_URL` to also run the storage, API and Socket.IO tests against PostgreSQL, plus the PostgreSQL-only tests (89 tests in all):
 
 ```bash
 # in one terminal: a throwaway PostgreSQL 16 server
@@ -143,6 +150,7 @@ PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres npm test
 Each PostgreSQL store under test gets its own freshly created database named `nextup_test_<random>`, dropped again afterwards. CI runs both engines, with a `postgres:16` service.
 
 - `queue.test.js` covers ordering with priority and holds, picking the next patient across several lines, wait estimates, the time-zone day reset, daily stats and the analytics numbers.
+- `planner.test.js` checks Erlang C against known values, rooms needed, that another room shortens the wait for the same arrivals, shared and closed rooms, and the weekday forecast.
 - `i18n.test.js` checks that Hindi and Bengali have every phrase, that unknown languages fall back to English, that spoken tokens are read letter by letter and digit by digit, and that waits are worded in the patient's language.
 - `db.test.js` covers per-line numbering and the daily reset, two counters calling at once, "not here yet" then missed, transfers that keep name and priority, priority changes, one rating per visit, staff and admin keys, the 30-day demo history and its analytics, and the activity log.
 - `api.test.js` runs the server over real HTTP and Socket.IO: setting up a clinic, joining and watching live, closed intake, staff and admin keys, desk walk-ins with priority, a transfer that the phone follows, "soon" and "called" pushes in Hindi and removal of dead subscriptions, leaving and rating, analytics and CSV, read-only demo settings, the QR code and the rate limit.
@@ -150,7 +158,7 @@ Each PostgreSQL store under test gets its own freshly created database named `ne
 
 ## Deploy
 
-The repo includes a `render.yaml` blueprint for Render's free web service, which supports WebSockets. Create a Blueprint from this repo and it builds with `npm ci && npm run build` and starts with `npm start`. On the free plan the instance sleeps when idle and its disk resets on redeploy, which suits the self-seeding demo. For real use, either create a free PostgreSQL database and paste its connection string into the `DATABASE_URL` setting in Render's dashboard (see [Storage](#storage)), or attach a persistent disk and point `DATABASE_FILE` at it; also set the VAPID keys.
+The repo includes a `render.yaml` blueprint for Render's free web service, which supports WebSockets. Create a Blueprint from this repo and it builds with `npm ci --include=dev && npm run build` and starts with `npm start`. On the free plan the instance sleeps when idle and its disk resets on redeploy, which suits the self-seeding demo. For real use, either create a free PostgreSQL database and paste its connection string into the `DATABASE_URL` setting in Render's dashboard (see [Storage](#storage)), or attach a persistent disk and point `DATABASE_FILE` at it; also set the VAPID keys.
 
 A `Dockerfile` is included for any container host:
 

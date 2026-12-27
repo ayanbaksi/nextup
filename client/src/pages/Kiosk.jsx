@@ -57,7 +57,7 @@ export default function Kiosk() {
         <section className="kiosk__done" aria-live="assertive">
           <p className="kiosk__title">{w.kioskPrinted}</p>
           <p className="kiosk__line">{ticket.service}</p>
-          <p className="led led--kiosk">{ticket.token}</p>
+          <p className={`led led--kiosk tone-${ticket.tone}`}>{ticket.token}</p>
           <p className="kiosk__meta">{ticket.ahead === 0 ? w.youAreNext : w.ahead(ticket.ahead)}</p>
           <p className="kiosk__meta">{ticket.waitSeconds == null ? w.paused : w.wait(waitIn(ticket.waitSeconds, lang))}</p>
           <div className="kiosk__qr">
@@ -65,7 +65,7 @@ export default function Kiosk() {
             <p>{w.kioskScan}</p>
           </div>
           <button className="btn btn--primary kiosk__again" onClick={() => setTicket(null)}>
-            {w.next} →
+            {w.next}
           </button>
           <PrintSlip slug={slug} venue={venue.name} ticket={ticket} lines={{ wait: w.wait(waitIn(ticket.waitSeconds, lang)), scan: w.kioskScan }} />
         </section>
@@ -78,11 +78,11 @@ export default function Kiosk() {
           ) : (
             <div className="kiosk__lines">
               {snapshot.services.map((s) => (
-                <button key={s.id} className="kiosk__btn" disabled={Boolean(busy)} onClick={() => take(s.id)}>
+                <button key={s.id} className={`kiosk__btn tone-${s.tone}`} disabled={Boolean(busy)} onClick={() => take(s.id)}>
                   <span className="kiosk__letter">{s.prefix}</span>
                   <span className="kiosk__name">{s.name}</span>
                   <span className="kiosk__wait">
-                    {s.waiting.length} {w.waitingNow.toLowerCase()} · {s.openCounters ? waitIn(s.nextWaitSeconds, lang) : w.closed}
+                    {s.waiting.length} {w.waitingNow.toLowerCase()}, {s.openCounters ? waitIn(s.nextWaitSeconds, lang) : w.closed}
                   </span>
                 </button>
               ))}

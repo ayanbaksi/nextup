@@ -1,46 +1,131 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Brand, LiveBadge, REPO_URL, Slip } from '../components.jsx';
-import { adminKeys, api, staffKeys, useVenue } from '../lib.js';
-import { formatToken } from '../../../server/queue.js';
+import { Brand, REPO_URL } from '../components.jsx';
+import { adminKeys, api, myTickets, staffKeys, useVenue } from '../lib.js';
+import { simulateDay } from '../../../server/planner.js';
+import Floor from '../Floor.jsx';
+import WaitChart, { hourName, minutes } from '../WaitChart.jsx';
+import { DEMO } from '../Guide.jsx';
+import { openPalette, startTour } from '../Showcase.jsx';
 
-const DEMO = 'sunrise-clinic';
+function TakeToken({ snapshot, mine, setMine }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const line = snapshot?.services[0];
+  const waiting = mine ? line?.waiting.indexOf(mine.token) : -1;
+  const room = mine ? snapshot?.counters.find((c) => c.nowServing === mine.token) : null;
 
-function DemoBoard() {
-  const { snapshot, error } = useVenue(DEMO);
-  if (error) return <Slip token="C014" venue="Sunrise Family Clinic" />;
-  if (!snapshot) return <div className="mini-board mini-board--loading" aria-busy="true" />;
-  const doctor = snapshot.services[0];
-  const last = doctor.waiting.at(-1) ?? snapshot.counters.map((c) => c.nowServing).filter((t) => t?.startsWith(doctor.prefix)).sort().at(-1);
-  const nextToken = formatToken(doctor.prefix, Number(last?.replace(/\D/g, '') ?? 0) + 1);
-  return (
-    <figure className="hero__demo">
-      <div className="mini-board" aria-label="Live board of the demo clinic">
-        <div className="mini-board__top">
-          <span>{snapshot.venue.name}</span>
-          <LiveBadge />
-        </div>
-        <div className="mini-board__rows">
-          {snapshot.counters.map((c) => (
-            <div className="mini-board__row" key={c.id}>
-              <span className="mini-board__counter">{c.name}</span>
-              <span className={`led${c.nowServing ? '' : ' led--idle'}`}>{c.nowServing ?? '----'}</span>
-            </div>
-          ))}
-        </div>
-        <div className="mini-board__next">
-          {snapshot.services.map((s) => (
-            <span key={s.id}>
-              <b>{s.prefix}</b> {s.waiting.length} waiting
-            </span>
-          ))}
-        </div>
+  const take = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const t = await api('POST', `/api/venues/${DEMO}/tickets`, { body: { serviceId: line.id } });
+      myTickets.set(DEMO, t.id);
+      setMine({ id: t.id, token: t.token });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (mine)
+    return (
+      <div className="take take--mine" aria-live="polite">
+        <p>
+          <b>{room ? `${mine.token}, go to ${room.name}` : waiting > 0 ? `You are ${mine.token}, ${waiting} ahead of you` : waiting === 0 ? `You are ${mine.token}, and you are next` : `${mine.token} is finished`}</b>
+          {room ? 'Your phone would be ringing now.' : waiting >= 0 ? 'Find yourself on the blue line.' : 'Take another one to go again.'}
+        </p>
+        {room || waiting >= 0 ? (
+          <Link className="btn btn--primary" to={`/t/${mine.id}`}>
+            See what the patient sees
+          </Link>
+        ) : (
+          <button className="btn btn--primary" onClick={take} disabled={busy}>
+            Take a token
+          </button>
+        )}
       </div>
-      <Slip token={nextToken} venue={snapshot.venue.name} compact>
-        <strong>{doctor.waiting.length} ahead of you</strong>
-      </Slip>
-      <figcaption>The demo clinic is running right now. Its lines move on their own, and you can join them too.</figcaption>
-    </figure>
+    );
+  return (
+    <div className="take">
+      <button className="btn btn--primary btn--big" onClick={take} disabled={busy || !line}>
+        {busy ? 'Getting your token' : 'Take a token'}
+      </button>
+      <button className="btn btn--big" onClick={startTour}>
+        Show me around
+      </button>
+      {error && <p className="notice notice--error">{error}</p>}
+    </div>
+  );
+}
+
+function Hero() {
+  const { snapshot, error } = useVenue(DEMO);
+  const [mine, setMine] = useState(null);
+  // Someone who already took a demo token finds themselves on the floor again.
+  useEffect(() => {
+    const id = myTickets.get(DEMO);
+    if (!id) return;
+    api('GET', `/api/tickets/${id}`)
+      .then(({ ticket }) => ['waiting', 'called'].includes(ticket.status) && setMine({ id, token: ticket.token }))
+      .catch(() => {});
+  }, []);
+  return (
+    <section className="hero">
+      <div className="hero__copy">
+        <h1 className="display display--xl">Wait anywhere. Get called on your phone.</h1>
+        <p className="lede">NextUp runs the queues of a clinic. Patients take a token with their phone, go for chai, and come back when it rings. Below is a demo clinic, running now.</p>
+        <TakeToken snapshot={snapshot} mine={mine} setMine={setMine} />
+      </div>
+      {snapshot ? <Floor snapshot={snapshot} you={mine?.token} /> : <div className="floor" aria-busy={!error} />}
+    </section>
+  );
+}
+
+/** The planner on the demo clinic's busiest day, with the one switch that matters. */
+function PlanTeaser() {
+  const [plan, setPlan] = useState(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    api('GET', `/api/venues/${DEMO}/staff/plan`, { key: 'demo' }).then(setPlan).catch(() => {});
+  }, []);
+  const result = useMemo(() => {
+    if (!plan || plan.basedOnDays < 3) return null;
+    const line = plan.lines[0];
+    const day = plan.days.reduce((a, d) => (!a || d.patients > a.patients ? d : a), null);
+    const lines = [{ ...line, arrivals: day.lines[line.id] }];
+    return { line, day, before: simulateDay({ lines, rooms: plan.rooms })[line.id], after: simulateDay({ lines, rooms: [...plan.rooms, { serviceIds: [line.id] }] })[line.id] };
+  }, [plan]);
+  if (!result) return null;
+  const { line, day, before, after } = result;
+  const now = more ? after : before;
+  const weekday = new Date(`${day.day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' });
+  return (
+    <section className="teaser" aria-labelledby="teaser-title">
+      <div>
+        <h2 id="teaser-title" className="display">
+          What would one more doctor change?
+        </h2>
+        <p>
+          The planner learns when people come and plays the coming days in advance. This is next {weekday} at the demo clinic, its busiest day.
+        </p>
+        <p className="teaser__answer" aria-live="polite">
+          9 in 10 patients wait under <b>{minutes(now.p90)}</b>
+          {now.worst && `At the worst time, around ${hourName(Math.floor(now.worst.at))}, it is ${minutes(now.worst.p90)}.`}
+        </p>
+        <label className="switch">
+          <input type="checkbox" checked={more} onChange={(e) => setMore(e.target.checked)} />
+          Open a third doctor’s room
+        </label>
+        <p>
+          <Link to={`/v/${DEMO}/plan`} onClick={() => staffKeys.get(DEMO) || staffKeys.set(DEMO, 'demo')}>
+            Open the planner
+          </Link>
+        </p>
+      </div>
+      <WaitChart before={before} after={now} changed={more} arrivals={day.lines[line.id]} tone={line.tone} height={330} />
+    </section>
   );
 }
 
@@ -159,7 +244,7 @@ function SetupForm() {
             <select aria-label={`Line counter ${i + 1} calls from`} value={c.line} onChange={(e) => setCounters(counters.map((x, j) => (j === i ? { ...x, line: Number(e.target.value) } : x)))}>
               {lines.map((l, j) => (
                 <option key={j} value={j}>
-                  {l.prefix} · {l.name || 'Unnamed line'}
+                  {l.prefix}, {l.name || 'Unnamed line'}
                 </option>
               ))}
             </select>
@@ -185,12 +270,13 @@ function SetupForm() {
 }
 
 const SCREENS = [
-  ['Phone', 'Scan the QR code, pick doctor, lab or pharmacy, and watch your place move live. Alerts reach a locked phone, in English, Hindi or Bengali.', 'join'],
-  ['Counter', 'Call next, call again, "not here yet", or send the patient on to the lab or pharmacy with their phone following. Two rooms never call the same person.', 'staff'],
-  ['Kiosk', 'A tablet at the door for people without a smartphone. One tap prints a 58 mm slip with the token and a QR code.', 'kiosk'],
-  ['Board', 'The waiting room TV shows each room, the next tokens per line, and reads every call out loud after the two-tone chime.', 'board'],
-  ['Analytics', '30 days of waits, a weekday-by-hour heat map of arrivals, missed calls, ratings, and a CSV export.', 'analytics'],
-  ['Settings', 'Add lines and counters, put up a notice, stop new tokens at closing time, and change keys when someone leaves.', 'admin'],
+  ['Patient’s phone', 'Pick doctor, lab or pharmacy and watch your place move. Say how far away you are and it tells you when to set off. English, Hindi and Bengali.', ''],
+  ['Counter screen', 'Call next, call again, "not here yet", or send the patient on to the lab with their phone following. Two rooms never call the same person.', '/staff'],
+  ['Waiting room board', 'Who is in which room and who is next, with every call read aloud after the chime.', '/board'],
+  ['Planner', 'The coming week hour by hour: how long people will wait, and which hours need another room.', '/plan'],
+  ['Kiosk', 'A tablet at the door for people without a smartphone. One tap prints a slip with the token and a QR code.', '/kiosk'],
+  ['Analytics', 'Waits, missed calls, ratings and busy hours for up to 90 days, with a CSV export.', '/analytics'],
+  ['Settings', 'Add lines and rooms, put up a notice, stop new tokens at closing time, change keys when someone leaves.', '/admin'],
 ];
 
 export default function Home() {
@@ -199,44 +285,31 @@ export default function Home() {
       <header className="topbar">
         <Brand />
         <nav>
-          <a href={REPO_URL}>Source on GitHub</a>
+          <button className="linklike" onClick={openPalette}>
+            Jump to <kbd>Ctrl K</kbd>
+          </button>
+          <a href={REPO_URL}>Source</a>
         </nav>
       </header>
 
-      <section className="hero">
-        <div className="hero__copy">
-          <h1 className="display display--xl">Wait anywhere. Get called on your phone.</h1>
-          <p className="lede">
-            NextUp runs the token system of a small clinic: separate lines for the doctor, lab and pharmacy,
-            priority for seniors and emergencies, a kiosk that prints slips, and phone alerts that arrive even
-            when the browser is closed. Patients step out for chai until their number comes up.
-          </p>
-          <div className="actions">
-            <Link className="btn btn--primary" to={`/v/${DEMO}`}>
-              Join the demo clinic
-            </Link>
-            <Link className="btn" to={`/v/${DEMO}/staff`}>
-              Open its counter screen
-            </Link>
-          </div>
-          <p className="hint">
-            Demo keys: <code>demo</code> for the counter screen, kiosk and analytics, <code>demo-admin</code> for settings.
-          </p>
-        </div>
-        <DemoBoard />
-      </section>
+      <Hero />
+      <PlanTeaser />
 
       <section className="screens" aria-labelledby="screens-title">
-        <h2 id="screens-title" className="display">Six screens, one clinic</h2>
-        <div className="screens__grid">
+        <h2 id="screens-title" className="display">
+          Every screen, open to try
+        </h2>
+        <p className="screens__keys">
+          The staff key is <code>demo</code> and the settings key is <code>demo-admin</code>.
+        </p>
+        <ul>
           {SCREENS.map(([title, text, path]) => (
-            <article key={title}>
-              <h3>{title}</h3>
+            <li key={title}>
+              <Link to={`/v/${DEMO}${path}`}>{title}</Link>
               <p>{text}</p>
-              <Link to={path === 'join' ? `/v/${DEMO}` : `/v/${DEMO}/${path}`}>Open the demo {title.toLowerCase()} →</Link>
-            </article>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
 
       <section className="setup-section" aria-labelledby="setup-title">

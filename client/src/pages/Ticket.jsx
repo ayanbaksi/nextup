@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Brand, LangSwitch, LiveBadge, Slip } from '../components.jsx';
-import { api, chime, enablePush, getSocket, myTickets, pushSupported, unlockAudio, useLang, useVenue } from '../lib.js';
+import { api, chime, enablePush, getSocket, myTickets, pushSupported, unlockAudio, useLang, useNow, useVenue } from '../lib.js';
 import { positionIn } from '../../../server/queue.js';
 import { waitIn } from '../../../server/i18n.js';
 import NotFound from './NotFound.jsx';
@@ -37,6 +37,63 @@ function useTicket(id) {
 function ring() {
   chime();
   navigator.vibrate?.([400, 150, 400, 150, 600]);
+}
+
+/** The line in front of you, drawn: one mark per person, then you. */
+function Ahead({ n }) {
+  const shown = Math.min(n, 9);
+  return (
+    <div className="ahead" aria-hidden="true">
+      <i className="ahead__door" />
+      {Array.from({ length: shown }, (_, i) => (
+        <i key={i} className="ahead__person" />
+      ))}
+      {n > shown && <small>+{n - shown}</small>}
+      <i className="ahead__you" />
+    </div>
+  );
+}
+
+const AWAY = [0, 5, 10, 20, 30];
+
+/** "I am 10 minutes away": says when to set off, and rings when that time comes. */
+function LeaveTime({ id, waitSeconds, lang, w }) {
+  const [away, setAway] = useState(() => Number(sessionStorage.getItem(`nextup:away:${id}`)) || 0);
+  const now = useNow(10_000);
+  // Two minutes in hand, because lines can move faster than expected.
+  const spare = waitSeconds - away * 60 - 120;
+  const go = away > 0 && spare <= 0;
+  useEffect(() => {
+    if (go) ring();
+  }, [go]);
+  const at = new Intl.DateTimeFormat(lang === 'en' ? 'en-IN' : `${lang}-IN`, { hour: 'numeric', minute: '2-digit', numberingSystem: 'latn' }).format(now + Math.max(0, spare) * 1000);
+  return (
+    <section className={`away${go ? ' is-go' : ''}`} aria-label={w.awayQ}>
+      <p>{w.awayQ}</p>
+      <div role="group" aria-label={w.awayQ}>
+        {AWAY.map((m) => (
+          <button
+            key={m}
+            aria-pressed={away === m}
+            className={away === m ? 'is-on' : undefined}
+            onClick={() => {
+              unlockAudio();
+              sessionStorage.setItem(`nextup:away:${id}`, m);
+              setAway(m);
+            }}
+          >
+            {m ? w.awayMin(m) : w.awayHere}
+          </button>
+        ))}
+      </div>
+      {away > 0 && (
+        <p className="away__answer" role="status">
+          <b>{go ? w.leaveNow : w.leaveAt(at)}</b>
+          <small>{w.leaveHint}</small>
+        </p>
+      )}
+    </section>
+  );
 }
 
 function Stars({ id, w }) {
@@ -125,7 +182,7 @@ function Ticket({ id }) {
   }, [ticket?.lang]);
 
   useEffect(() => {
-    document.title = ticket ? `${ticket.status === 'called' ? '🔔 ' : `${ahead} · `}${ticket.token} · NextUp` : 'NextUp';
+    document.title = ticket ? `${ticket.status === 'called' ? '🔔 ' : `${ahead} ahead, `}${ticket.token}, NextUp` : 'NextUp';
   }, [ticket, ahead]);
 
   if (error && !ticket) return <NotFound message={error} />;
@@ -148,7 +205,7 @@ function Ticket({ id }) {
       <>
         <p className="slip__big">{w.movedTo(next.service, next.token)}</p>
         <Link className="btn btn--primary" to={`/t/${next.id}`} replace>
-          {next.token} →
+          {next.token}
         </Link>
       </>
     );
@@ -158,6 +215,7 @@ function Ticket({ id }) {
         <p className="slip__line">{ticket.service}</p>
         <p className="slip__big">{ahead === 0 ? w.youAreNext : w.ahead(ahead)}</p>
         <p>{waitSeconds == null ? w.paused : w.wait(waitIn(waitSeconds, lang))}</p>
+        <Ahead n={ahead} />
         {ticket.priority && <p className="tag tag--priority">{w.priorityNote}</p>}
         {ticket.held && <p className="slip__note">{w.heldNote}</p>}
       </>
@@ -190,12 +248,13 @@ function Ticket({ id }) {
       </div>
       <LangSwitch lang={lang} onChange={setLang} />
 
-      <Slip token={ticket.token} venue={venue.name} label={w.token} tone={called ? 'call' : ticket.status === 'waiting' && !next ? 'paper' : 'spent'}>
+      <Slip token={ticket.token} venue={venue.name} label={w.token} line={ticket.tone} tone={called ? 'call' : ticket.status === 'waiting' && !next ? 'paper' : 'spent'}>
         {body}
       </Slip>
 
       {ticket.status === 'waiting' && (
         <div className="ticket__actions">
+          {waitSeconds != null && <LeaveTime id={id} waitSeconds={waitSeconds} lang={lang} w={w} />}
           {alerts === 'default' && (
             <button className="btn btn--primary btn--block" onClick={turnOnAlerts}>
               🔔 {w.turnOnAlerts}

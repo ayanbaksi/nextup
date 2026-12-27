@@ -129,7 +129,7 @@ export default function Admin() {
           <ul className="admin__list">
             {cfg.services.map((s) => (
               <li key={s.id} className={s.active ? undefined : 'is-off'}>
-                <span className="chip">{s.prefix}</span>
+                <span className={`chip tone-${s.tone}`}>{s.prefix}</span>
                 <span>{s.name}</span>
                 <button className="btn btn--quiet btn--small" disabled={cfg.locked} onClick={() => send('PATCH', `/services/${s.id}`, { active: !s.active }, s.active ? `${s.name} switched off.` : `${s.name} switched on.`)}>
                   {s.active ? 'Switch off' : 'Switch on'}

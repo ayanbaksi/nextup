@@ -189,13 +189,14 @@ export function computeAnalytics(tickets, { days = 30, timeZone = 'Asia/Kolkata'
     };
   });
 
-  const byService = services.map((s) => {
+  const byService = services.map((s, i) => {
     const ts = rows.filter((t) => t.service_id === s.id);
     const w = ts.map(waitOf).filter((x) => x != null);
     return {
       id: s.id,
       name: s.name,
       prefix: s.prefix,
+      tone: i % 8,
       joined: ts.length,
       avgWaitSeconds: mean(w),
       p90WaitSeconds: w.length ? Math.round(percentile(w, 90)) : null,
@@ -241,6 +242,7 @@ export function computeAnalytics(tickets, { days = 30, timeZone = 'Asia/Kolkata'
 export function publicSnapshot({ venue, services, counters, tickets, historyByService = {} }) {
   const active = services.filter((s) => s.active);
   const byId = new Map(tickets.map((t) => [t.id, t]));
+  const toneOf = new Map(services.map((s, i) => [s.id, i % 8])); // the line's colour, stable when a line is switched off
   const lines = active.map((s) => {
     const waiting = orderWaiting(tickets.filter((t) => t.service_id === s.id));
     const openCounters = counters.filter((c) => c.status === 'open' && c.serviceIds.includes(s.id)).length;
@@ -249,6 +251,7 @@ export function publicSnapshot({ venue, services, counters, tickets, historyBySe
       id: s.id,
       name: s.name,
       prefix: s.prefix,
+      tone: toneOf.get(s.id),
       waiting: waiting.map(labelOf),
       priority: waiting.filter((t) => t.priority).map(labelOf),
       openCounters,
@@ -307,6 +310,7 @@ export function ticketView(ticket, snapshot) {
     status: ticket.status,
     serviceId: ticket.service_id,
     service: line?.name ?? ticket.service_name ?? null,
+    tone: line?.tone ?? 0,
     priority: Boolean(ticket.priority),
     lang: ticket.lang ?? 'en',
     ahead: ticket.status === 'waiting' ? ahead : 0,

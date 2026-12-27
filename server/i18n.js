@@ -58,6 +58,12 @@ const en = {
   kioskScan: 'Scan the code on the slip to follow your place on your phone.',
   next: 'Next',
   scanToJoin: 'Scan to join the line from your phone',
+  awayQ: 'How far away are you?',
+  awayHere: 'Here',
+  awayMin: (n) => `${n} min`,
+  leaveAt: (t) => `Leave at ${t}`,
+  leaveNow: 'Time to head back',
+  leaveHint: 'Worked out from the line right now. It moves when the line does.',
 };
 
 const hi = {
@@ -111,6 +117,12 @@ const hi = {
   kioskScan: 'अपनी जगह फ़ोन पर देखने के लिए पर्ची का कोड स्कैन करें।',
   next: 'अगले',
   scanToJoin: 'फ़ोन से लाइन में जुड़ने के लिए स्कैन करें',
+  awayQ: 'आप कितनी दूर हैं?',
+  awayHere: 'यहीं',
+  awayMin: (n) => `${n} मिनट`,
+  leaveAt: (t) => `निकलने का समय: ${t}`,
+  leaveNow: 'अब वापस आइए',
+  leaveHint: 'अभी की लाइन के हिसाब से। लाइन बदलने पर यह भी बदलेगा।',
 };
 
 const bn = {
@@ -164,6 +176,12 @@ const bn = {
   kioskScan: 'ফোনে নিজের জায়গা দেখতে স্লিপের কোডটি স্ক্যান করুন।',
   next: 'পরবর্তী',
   scanToJoin: 'ফোন থেকে লাইনে যোগ দিতে স্ক্যান করুন',
+  awayQ: 'আপনি কত দূরে আছেন?',
+  awayHere: 'এখানেই',
+  awayMin: (n) => `${n} মিনিট`,
+  leaveAt: (t) => `বেরোনোর সময়: ${t}`,
+  leaveNow: 'এবার ফিরে আসুন',
+  leaveHint: 'এখনকার লাইন অনুযায়ী। লাইন বদলালে এটাও বদলাবে।',
 };
 
 const dictionaries = { en, hi, bn };
