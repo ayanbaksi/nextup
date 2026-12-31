@@ -4,7 +4,7 @@ import { LANGS, isLang, spokenToken as sayToken, t } from '../../server/i18n.js'
 
 let socket;
 export function getSocket() {
-  socket ??= io({ transports: ['websocket', 'polling'] });
+  socket ??= io({ transports: ['websocket', 'polling'], tryAllTransports: true });
   return socket;
 }
 
@@ -57,7 +57,22 @@ export function useVenue(slug, { onAnnounce } = {}) {
     s.on('snapshot', onSnap);
     s.on('announce', onAnnounce);
     if (s.connected) watch();
+    // Plain HTTP as a backup: load the snapshot straight away, and keep it fresh
+    // while the live connection is down, so a screen never sits empty.
+    let stopped = false;
+    const load = () => {
+      if (stopped || s.connected) return;
+      api('GET', `/api/venues/${slug}`)
+        .then((snap) => !stopped && !s.connected && setSnapshot(snap))
+        .catch(() => {});
+    };
+    api('GET', `/api/venues/${slug}`)
+      .then((snap) => !stopped && setSnapshot((cur) => cur ?? snap))
+      .catch(() => {});
+    const poll = setInterval(load, 10000);
     return () => {
+      stopped = true;
+      clearInterval(poll);
       s.off('connect', watch);
       s.off('snapshot', onSnap);
       s.off('announce', onAnnounce);
